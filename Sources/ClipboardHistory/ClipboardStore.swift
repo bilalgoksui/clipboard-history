@@ -1,0 +1,217 @@
+import AppKit
+import CryptoKit
+import Foundation
+
+@MainActor
+final class ClipboardStore: ObservableObject {
+    @Published private(set) var items: [ClipboardItem] = []
+
+    private let fileManager = FileManager.default
+    private var thumbnailCache: [UUID: NSImage] = [:]
+
+    private var rootURL: URL {
+        let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return appSupport.appendingPathComponent("ClipboardHistory", isDirectory: true)
+    }
+
+    private var catalogURL: URL {
+        rootURL.appendingPathComponent("items.json")
+    }
+
+    private var imagesURL: URL {
+        rootURL.appendingPathComponent("images", isDirectory: true)
+    }
+
+    private var thumbsURL: URL {
+        rootURL.appendingPathComponent("thumbs", isDirectory: true)
+    }
+
+    func load() {
+        ensureDirectories()
+        guard let data = try? Data(contentsOf: catalogURL) else {
+            items = []
+            return
+        }
+        let decoded = (try? JSONDecoder().decode([ClipboardItem].self, from: data)) ?? []
+        items = Array(decoded.prefix(AppConfig.maxItems))
+        pruneOrphans()
+    }
+
+    func clear() {
+        let snapshot = items
+        items = []
+        thumbnailCache.removeAll(keepingCapacity: false)
+        persist()
+        for item in snapshot {
+            removeFiles(for: item)
+        }
+    }
+
+    func bumpToTop(_ item: ClipboardItem) {
+        guard let index = items.firstIndex(of: item), index != 0 else { return }
+        items.move(fromOffsets: IndexSet(integer: index), toOffset: 0)
+        persist()
+    }
+
+    func thumbnail(for item: ClipboardItem) -> NSImage? {
+        guard item.kind == .image else { return nil }
+        if let cached = thumbnailCache[item.id] {
+            return cached
+        }
+        guard let name = item.thumbFileName else { return nil }
+        let url = thumbsURL.appendingPathComponent(name)
+        guard let image = NSImage(contentsOf: url) else { return nil }
+        thumbnailCache[item.id] = image
+        return image
+    }
+
+    func imageData(for item: ClipboardItem) -> Data? {
+        guard let name = item.imageFileName else { return nil }
+        return try? Data(contentsOf: imagesURL.appendingPathComponent(name))
+    }
+
+    func ingestText(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        guard trimmed.utf8.count <= AppConfig.maxTextBytes else { return }
+        if items.first?.kind == .text, items.first?.text == trimmed {
+            return
+        }
+        prepend(
+            ClipboardItem(
+                id: UUID(),
+                createdAt: Date(),
+                kind: .text,
+                text: trimmed,
+                imageFileName: nil,
+                thumbFileName: nil
+            )
+        )
+    }
+
+    func ingestImageData(_ data: Data) {
+        guard !data.isEmpty, data.count <= AppConfig.maxImageBytes else { return }
+        if let last = items.first, last.kind == .image, let lastData = imageData(for: last) {
+            if SHA256.hash(data: lastData) == SHA256.hash(data: data) {
+                return
+            }
+        }
+        guard let png = pngData(fromClipboardData: data) else { return }
+        ensureDirectories()
+        let id = UUID()
+        let imageName = "\(id.uuidString).png"
+        let thumbName = "\(id.uuidString).jpg"
+        let imageURL = imagesURL.appendingPathComponent(imageName)
+        do {
+            try png.write(to: imageURL, options: .atomic)
+            if let thumb = jpegThumbnail(from: png) {
+                try thumb.write(to: thumbsURL.appendingPathComponent(thumbName), options: .atomic)
+            }
+        } catch {
+            try? fileManager.removeItem(at: imageURL)
+            return
+        }
+        prepend(
+            ClipboardItem(
+                id: id,
+                createdAt: Date(),
+                kind: .image,
+                text: nil,
+                imageFileName: imageName,
+                thumbFileName: thumbName
+            )
+        )
+    }
+
+    private func prepend(_ item: ClipboardItem) {
+        items.insert(item, at: 0)
+        let overflow = items.count > AppConfig.maxItems ? Array(items.suffix(items.count - AppConfig.maxItems)) : []
+        if !overflow.isEmpty {
+            items = Array(items.prefix(AppConfig.maxItems))
+        }
+        persist()
+        for old in overflow {
+            thumbnailCache.removeValue(forKey: old.id)
+            removeFiles(for: old)
+        }
+    }
+
+    private func persist() {
+        ensureDirectories()
+        do {
+            let data = try JSONEncoder().encode(items)
+            try data.write(to: catalogURL, options: .atomic)
+        } catch {
+            // Local-only store; skip noisy error UI.
+        }
+    }
+
+    private func ensureDirectories() {
+        for url in [rootURL, imagesURL, thumbsURL] {
+            try? fileManager.createDirectory(at: url, withIntermediateDirectories: true)
+        }
+    }
+
+    private func removeFiles(for item: ClipboardItem) {
+        if let name = item.imageFileName {
+            try? fileManager.removeItem(at: imagesURL.appendingPathComponent(name))
+        }
+        if let name = item.thumbFileName {
+            try? fileManager.removeItem(at: thumbsURL.appendingPathComponent(name))
+        }
+    }
+
+    private func pruneOrphans() {
+        let imageNames = Set(items.compactMap(\.imageFileName))
+        let thumbNames = Set(items.compactMap(\.thumbFileName))
+        removeUnknownFiles(in: imagesURL, keeping: imageNames)
+        removeUnknownFiles(in: thumbsURL, keeping: thumbNames)
+    }
+
+    private func removeUnknownFiles(in directory: URL, keeping names: Set<String>) {
+        guard let files = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else {
+            return
+        }
+        for url in files where !names.contains(url.lastPathComponent) {
+            try? fileManager.removeItem(at: url)
+        }
+    }
+
+    private func pngData(fromClipboardData data: Data) -> Data? {
+        if let image = NSImage(data: data) {
+            return pngRepresentation(of: image) ?? data
+        }
+        return data
+    }
+
+    private func pngRepresentation(of image: NSImage) -> Data? {
+        guard let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff) else {
+            return nil
+        }
+        return rep.representation(using: .png, properties: [:])
+    }
+
+    private func jpegThumbnail(from png: Data) -> Data? {
+        guard let image = NSImage(data: png) else { return nil }
+        let size = image.size
+        let longest = max(size.width, size.height, 1)
+        let scale = min(AppConfig.thumbnailMaxPixel / longest, 1)
+        let target = NSSize(width: max(size.width * scale, 1), height: max(size.height * scale, 1))
+        let thumb = NSImage(size: target)
+        thumb.lockFocus()
+        NSGraphicsContext.current?.imageInterpolation = .medium
+        image.draw(
+            in: NSRect(origin: .zero, size: target),
+            from: NSRect(origin: .zero, size: size),
+            operation: .copy,
+            fraction: 1
+        )
+        thumb.unlockFocus()
+        guard let tiff = thumb.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff) else {
+            return nil
+        }
+        return rep.representation(using: .jpeg, properties: [.compressionFactor: 0.7])
+    }
+}
