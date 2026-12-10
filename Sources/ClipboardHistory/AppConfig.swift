@@ -1,7 +1,11 @@
 import Foundation
 
 enum AppConfig {
-    static let maxItems = 400
+    /// History size; MacHub can change it (`maxItems`), default 400.
+    static var maxItems: Int {
+        let value = UserDefaults.standard.integer(forKey: "maxItems")
+        return value > 0 ? min(max(value, 10), 5000) : 400
+    }
     static let maxPinnedItems = 8
     static let pollInterval: TimeInterval = 0.5
     static let pollTolerance: TimeInterval = 0.25
