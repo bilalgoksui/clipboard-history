@@ -27,6 +27,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             self?.toggleHistory()
         }
         hotKey.register()
+
+        HubLink.start { [weak self] in
+            guard let self else { return }
+            self.launchAtLoginEnabled = LaunchAtLogin.isEnabled
+            let screenshots = UserDefaults.standard.object(forKey: "copyScreenshots") as? Bool ?? true
+            if screenshots != self.copyScreenshotsEnabled {
+                self.setCopyScreenshots(screenshots)
+            }
+            self.store.applyLimit()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -41,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     func setLaunchAtLogin(_ enabled: Bool) {
         launchAtLoginEnabled = LaunchAtLogin.setEnabled(enabled)
+        HubLink.reportLaunchAtLogin()
     }
 
     func setCopyScreenshots(_ enabled: Bool) {

@@ -152,6 +152,17 @@ final class ClipboardStore: ObservableObject {
         )
     }
 
+    /// Drops the oldest unpinned items beyond the current history size.
+    func applyLimit() {
+        let overflow = takeUnpinnedOverflow()
+        guard !overflow.isEmpty else { return }
+        persist()
+        for old in overflow {
+            thumbnailCache.removeValue(forKey: old.id)
+            removeFiles(for: old)
+        }
+    }
+
     private func prepend(_ item: ClipboardItem) {
         items.insert(item, at: items.prefix(while: \.isPinned).count)
         let overflow = takeUnpinnedOverflow()
