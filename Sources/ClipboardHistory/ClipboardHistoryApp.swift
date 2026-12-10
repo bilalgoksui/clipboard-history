@@ -4,9 +4,11 @@ import SwiftUI
 struct ClipboardHistoryApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @AppStorage("logEnabled") private var logEnabled = true
+    /// MacHub can hide the icon; the panel still opens with ⇧⌘V.
+    @AppStorage("showMenuBarIcon") private var showMenuBarIcon = true
 
     var body: some Scene {
-        MenuBarExtra(AppConfig.appName, systemImage: "doc.on.clipboard") {
+        MenuBarExtra(AppConfig.appName, systemImage: "doc.on.clipboard", isInserted: $showMenuBarIcon) {
             Button("Geçmişi Göster  ⇧⌘V") {
                 appDelegate.toggleHistory()
             }
