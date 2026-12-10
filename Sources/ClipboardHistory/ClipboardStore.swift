@@ -8,6 +8,7 @@ final class ClipboardStore: ObservableObject {
 
     private let fileManager = FileManager.default
     private var thumbnailCache: [UUID: NSImage] = [:]
+    private(set) lazy var log = CopyLog(root: rootURL)
 
     private var rootURL: URL {
         let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -48,6 +49,14 @@ final class ClipboardStore: ObservableObject {
             thumbnailCache.removeValue(forKey: item.id)
             removeFiles(for: item)
         }
+    }
+
+    func remove(_ item: ClipboardItem) {
+        guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+        items.remove(at: index)
+        persist()
+        thumbnailCache.removeValue(forKey: item.id)
+        removeFiles(for: item)
     }
 
     func togglePin(_ item: ClipboardItem) {
@@ -105,6 +114,7 @@ final class ClipboardStore: ObservableObject {
         if latest?.kind == .text, latest?.text == trimmed {
             return
         }
+        log.append(text: trimmed)
         prepend(
             ClipboardItem(
                 id: UUID(),
@@ -126,6 +136,9 @@ final class ClipboardStore: ObservableObject {
             }
         }
         guard let png = pngData(fromClipboardData: data) else { return }
+        if CopyLog.isEnabled, let logThumb = jpegThumbnail(from: png, maxPixel: AppConfig.logThumbnailMaxPixel) {
+            log.append(imageThumbnail: logThumb)
+        }
         ensureDirectories()
         let id = UUID()
         let imageName = "\(id.uuidString).png"
@@ -258,11 +271,11 @@ final class ClipboardStore: ObservableObject {
         return rep.representation(using: .png, properties: [:])
     }
 
-    private func jpegThumbnail(from png: Data) -> Data? {
+    private func jpegThumbnail(from png: Data, maxPixel: CGFloat = AppConfig.thumbnailMaxPixel) -> Data? {
         guard let image = NSImage(data: png) else { return nil }
         let size = image.size
         let longest = max(size.width, size.height, 1)
-        let scale = min(AppConfig.thumbnailMaxPixel / longest, 1)
+        let scale = min(maxPixel / longest, 1)
         let target = NSSize(width: max(size.width * scale, 1), height: max(size.height * scale, 1))
         let thumb = NSImage(size: target)
         thumb.lockFocus()
