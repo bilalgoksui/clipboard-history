@@ -33,23 +33,50 @@ final class ClipboardStore: ObservableObject {
             return
         }
         let decoded = (try? JSONDecoder().decode([ClipboardItem].self, from: data)) ?? []
-        items = Array(decoded.prefix(AppConfig.maxItems))
+        items = decoded
+        sortPinnedToTop()
+        enforcePinCap()
+        _ = takeUnpinnedOverflow()
         pruneOrphans()
     }
 
     func clear() {
-        let snapshot = items
-        items = []
-        thumbnailCache.removeAll(keepingCapacity: false)
+        let removed = items.filter { !$0.isPinned }
+        items = items.filter(\.isPinned)
         persist()
-        for item in snapshot {
+        for item in removed {
+            thumbnailCache.removeValue(forKey: item.id)
             removeFiles(for: item)
         }
     }
 
+    func togglePin(_ item: ClipboardItem) {
+        guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+        var updated = items[index]
+        if updated.isPinned {
+            updated.isPinned = false
+            items.remove(at: index)
+            items.insert(updated, at: items.prefix(while: \.isPinned).count)
+        } else {
+            let pinnedCount = items.filter(\.isPinned).count
+            guard pinnedCount < AppConfig.maxPinnedItems else { return }
+            updated.isPinned = true
+            items.remove(at: index)
+            items.insert(updated, at: 0)
+        }
+        persist()
+    }
+
     func bumpToTop(_ item: ClipboardItem) {
-        guard let index = items.firstIndex(of: item), index != 0 else { return }
-        items.move(fromOffsets: IndexSet(integer: index), toOffset: 0)
+        guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+        let current = items[index]
+        items.remove(at: index)
+        let insertAt = current.isPinned ? 0 : items.prefix(while: \.isPinned).count
+        guard index != insertAt else {
+            items.insert(current, at: insertAt)
+            return
+        }
+        items.insert(current, at: insertAt)
         persist()
     }
 
@@ -74,7 +101,8 @@ final class ClipboardStore: ObservableObject {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         guard trimmed.utf8.count <= AppConfig.maxTextBytes else { return }
-        if items.first?.kind == .text, items.first?.text == trimmed {
+        let latest = items.first(where: { !$0.isPinned }) ?? items.first
+        if latest?.kind == .text, latest?.text == trimmed {
             return
         }
         prepend(
@@ -91,7 +119,8 @@ final class ClipboardStore: ObservableObject {
 
     func ingestImageData(_ data: Data) {
         guard !data.isEmpty, data.count <= AppConfig.maxImageBytes else { return }
-        if let last = items.first, last.kind == .image, let lastData = imageData(for: last) {
+        let latest = items.first(where: { !$0.isPinned }) ?? items.first
+        if let last = latest, last.kind == .image, let lastData = imageData(for: last) {
             if SHA256.hash(data: lastData) == SHA256.hash(data: data) {
                 return
             }
@@ -124,16 +153,42 @@ final class ClipboardStore: ObservableObject {
     }
 
     private func prepend(_ item: ClipboardItem) {
-        items.insert(item, at: 0)
-        let overflow = items.count > AppConfig.maxItems ? Array(items.suffix(items.count - AppConfig.maxItems)) : []
-        if !overflow.isEmpty {
-            items = Array(items.prefix(AppConfig.maxItems))
-        }
+        items.insert(item, at: items.prefix(while: \.isPinned).count)
+        let overflow = takeUnpinnedOverflow()
         persist()
         for old in overflow {
             thumbnailCache.removeValue(forKey: old.id)
             removeFiles(for: old)
         }
+    }
+
+    private func sortPinnedToTop() {
+        items = items.filter(\.isPinned) + items.filter { !$0.isPinned }
+    }
+
+    private func enforcePinCap() {
+        var pinnedSeen = 0
+        for index in items.indices where items[index].isPinned {
+            if pinnedSeen >= AppConfig.maxPinnedItems {
+                items[index].isPinned = false
+            } else {
+                pinnedSeen += 1
+            }
+        }
+        sortPinnedToTop()
+    }
+
+    private func takeUnpinnedOverflow() -> [ClipboardItem] {
+        let pinned = items.filter(\.isPinned)
+        var unpinned = items.filter { !$0.isPinned }
+        guard unpinned.count > AppConfig.maxItems else {
+            items = pinned + unpinned
+            return []
+        }
+        let overflow = Array(unpinned.suffix(unpinned.count - AppConfig.maxItems))
+        unpinned = Array(unpinned.prefix(AppConfig.maxItems))
+        items = pinned + unpinned
+        return overflow
     }
 
     private func persist() {

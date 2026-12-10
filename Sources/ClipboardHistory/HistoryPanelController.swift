@@ -56,6 +56,14 @@ final class HistoryPanelController {
         paste(item)
     }
 
+    private func togglePinSelected() {
+        guard
+            let id = selection.selectedID,
+            let item = store.items.first(where: { $0.id == id })
+        else { return }
+        store.togglePin(item)
+    }
+
     func paste(_ item: ClipboardItem) {
         store.bumpToTop(item)
         PasteService.write(item, store: store)
@@ -152,6 +160,9 @@ final class HistoryPanelController {
             return true
         case 126:
             moveSelection(-1)
+            return true
+        case 35: // P
+            togglePinSelected()
             return true
         default:
             return false

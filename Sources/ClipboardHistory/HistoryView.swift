@@ -45,6 +45,11 @@ struct HistoryView: View {
                 .tag(item.id)
                 .contentShape(Rectangle())
                 .onTapGesture { onSelect(item) }
+                .contextMenu {
+                    Button(item.isPinned ? "Sabiti kaldır" : "Sabitle") {
+                        store.togglePin(item)
+                    }
+                }
         }
         .listStyle(.sidebar)
         .listRowBackground(Color.clear)
@@ -62,6 +67,11 @@ private struct HistoryRow: View {
                 .font(.system(size: 13))
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            if item.isPinned {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(.vertical, 2)
     }

@@ -1,7 +1,8 @@
 import Foundation
 
 enum AppConfig {
-    static let maxItems = 30
+    static let maxItems = 400
+    static let maxPinnedItems = 8
     static let pollInterval: TimeInterval = 0.5
     static let pollTolerance: TimeInterval = 0.25
     static let maxTextBytes = 1_048_576
