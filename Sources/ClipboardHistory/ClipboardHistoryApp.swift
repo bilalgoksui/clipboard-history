@@ -17,6 +17,13 @@ struct ClipboardHistoryApp: App {
                     set: { appDelegate.setLaunchAtLogin($0) }
                 )
             )
+            Toggle(
+                "Ekran görüntülerini panoya kopyala",
+                isOn: Binding(
+                    get: { appDelegate.copyScreenshotsEnabled },
+                    set: { appDelegate.setCopyScreenshots($0) }
+                )
+            )
             Button("Geçmişi Temizle") {
                 appDelegate.clearHistory()
             }
