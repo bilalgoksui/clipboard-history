@@ -3,13 +3,18 @@ import SwiftUI
 @main
 struct ClipboardHistoryApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @AppStorage("logEnabled") private var logEnabled = true
 
     var body: some Scene {
         MenuBarExtra(AppConfig.appName, systemImage: "doc.on.clipboard") {
             Button("Geçmişi Göster  ⇧⌘V") {
                 appDelegate.toggleHistory()
             }
+            Button("Kopya Günlüğü…") {
+                appDelegate.showLog()
+            }
             Divider()
+            Toggle("Kopya günlüğü tut", isOn: $logEnabled)
             Toggle(
                 "Girişte otomatik başlat",
                 isOn: Binding(

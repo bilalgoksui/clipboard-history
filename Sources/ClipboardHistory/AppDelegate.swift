@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
@@ -10,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private var hotKey = HotKeyManager()
     private var panel: HistoryPanelController!
     private let screenshots = ScreenshotWatcher()
+    private var logWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -18,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         store.load()
         monitor = ClipboardMonitor(store: store)
         panel = HistoryPanelController(store: store, monitor: monitor)
+        panel.onShowLog = { [weak self] in self?.showLog() }
         monitor.start()
         if copyScreenshotsEnabled {
             screenshots.start()
@@ -36,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 self.setCopyScreenshots(screenshots)
             }
             self.store.applyLimit()
+            self.store.log.applyCap()
         }
     }
 
@@ -47,6 +51,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     func toggleHistory() {
         panel.toggle()
+    }
+
+    func showLog() {
+        panel.hide()
+        store.log.reload()
+        if logWindow == nil {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 520, height: 560),
+                styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                backing: .buffered,
+                defer: false
+            )
+            window.title = "Kopya Günlüğü"
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: LogView(log: store.log))
+            window.center()
+            logWindow = window
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        logWindow?.makeKeyAndOrderFront(nil)
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {

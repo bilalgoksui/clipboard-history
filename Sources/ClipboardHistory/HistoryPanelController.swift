@@ -11,6 +11,7 @@ final class HistoryPanelController {
     private let store: ClipboardStore
     private let monitor: ClipboardMonitor
     private let selection = HistorySelection()
+    var onShowLog: (() -> Void)?
 
     private var panel: NSPanel?
     private var localMonitor: Any?
@@ -109,6 +110,9 @@ final class HistoryPanelController {
             selection: selection,
             onSelect: { [weak self] item in
                 self?.paste(item)
+            },
+            onShowLog: { [weak self] in
+                self?.onShowLog?()
             }
         )
         let hosting = NSHostingView(rootView: root)
